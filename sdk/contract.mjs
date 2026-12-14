@@ -896,6 +896,21 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
       if (!seen.has(repo.toLowerCase())) { seen.add(repo.toLowerCase()); bundles.push(repo); }
     }
   }
+  // "bundleVersions" (apiVersion 31, contract.manifest.bundleVersions): owner/name -> minimum version of a bundled plugin; a key not in bundles is ignored.
+  const bv = m.bundleVersions;
+  let bundleVersions = {};
+  if (o.bundleVersions !== undefined && o.bundleVersions !== null) {
+    if (typeof o.bundleVersions !== "object" || Array.isArray(o.bundleVersions)) return bad("bundleVersions", bv.badMessage);
+    if (o.apiVersion < bv.apiVersion) return bad("bundleVersions", bv.apiMessage);
+    const entries = Object.entries(o.bundleVersions);
+    if (entries.length > bv.max) return bad("bundleVersions", bv.badMessage);
+    for (const [key, min] of entries) {
+      const repo = bareRepoOf(key, bv.maxRepoChars);
+      if (repo === null || typeof min !== "string" || !SEMVER.test(min)) return bad("bundleVersions", bv.badMessage);
+      const declared = bundles.find((b) => b.toLowerCase() === repo.toLowerCase());
+      if (declared !== undefined) bundleVersions[declared] = min;
+    }
+  }
   // "catalogOnly": true (Kino 0.9.54, additive: valid at every apiVersion, ignored by older apps) lists titles and plays none:
   // `resolve` is not required, one of its own atLeastOneOf is, and nothing that only serves playback may be declared.
   const co = m.catalogOnly;
@@ -1145,7 +1160,9 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
         elements.push({ id: e.id, kind: e.kind, mode: e.mode });
       }
       if (new Set(elements.map((e) => e.id)).size !== elements.length) return bad("slot", P.duplicateIdMessage);
-      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed") };
+      // apiVersion 38: where it is drawn; absent, empty or only unknown values mean the TV, duplicates collapse.
+      const known = o.apiVersion >= P.surfaces.apiVersion && Array.isArray(o.slot.surfaces) ? [...new Set(o.slot.surfaces.filter((v) => P.surfaces.values.includes(v)))] : [];
+      slot = { elements, hasFixed: elements.some((e) => e.mode === "fixed"), surfaces: known.length ? known : [...P.surfaces.default] };
     }
   }
   // apiVersion 20: the screen routes other plugins' cards may open (PluginManifest.kt openFromRoutes). They are this plugin's own
@@ -1313,6 +1330,7 @@ function validateManifestObject(o, { knownPermissions = contract.permissions } =
   if (recommends.length) out.recommends = recommends; else delete out.recommends;
   // The parsed `bundles` (apiVersion 31), as written; none when it declares none.
   if (bundles.length) out.bundles = bundles; else delete out.bundles;
+  if (Object.keys(bundleVersions).length) out.bundleVersions = bundleVersions; else delete out.bundleVersions;
   // Task 8q: the parsed jobs (labels scrubbed, options sorted); none below apiVersion 14 or without `schedule`.
   if (o.apiVersion >= contract.kinoJobs.apiVersion) out.jobs = jobs; else delete out.jobs;
   // apiVersion 15: the parsed `pluginStore` block ({ mode, name }); none without the capability.
